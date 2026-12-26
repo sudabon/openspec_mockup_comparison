@@ -11,8 +11,9 @@ OpenSpec はプロジェクトごとに 1 つのスキーマしか有効にで�
 ダミーデータ、スケルトン表示、ドロワーの開閉などを持つもの)。実画面とモックを同じ状態・同じ条件で
 キャプチャし、ピクセル差分率で機械的に判定する。
 
-`openspec update` で再生成される `.claude/commands/opsx/` などの生成物には触れないので、
-OpenSpec 本体をアップグレードしても設定は消えない。
+OpenSpec の 1.x と 2.x の両方で使える。`openspec update` で再生成される OpenSpec の生成物(2.x では
+`.agents/skills/openspec*` とそこへのリンク、1.x では `.claude/skills/openspec-*` と `.claude/commands/opsx/`)には
+触れないので、OpenSpec 本体をアップグレードしても設定は消えない。
 
 ## 導入
 
@@ -31,6 +32,12 @@ openspec init --tools claude          # --language は付けない
 openspec init --tools claude --language Japanese
 npx github:sudabon/openspec_mockup_comparison
 ```
+
+OpenSpec 2.1 以降の `openspec init` は、新しいリポジトリではスキルを**グローバル**(そのマシンの全プロジェクト共通)に
+入れる。スキルをリポジトリに置いてチームで共有する場合は、上の `openspec init` に `--scope project` を付ける。
+2.0 以前にはこのオプションが無く、付けるとエラーになる(スキルは常にリポジトリに入る)。
+どちらの場合も、kit のスキルはリポジトリの `.agents/skills/` に入り、`.claude/skills/` からリンクされる
+([スキルの置き場所](#スキルの置き場所))。
 
 kit が `openspec/config.yaml` を作成した後に `openspec init --language` を実行すると、**エラーで中断する**
 (OpenSpec は既存の config を `--language` で上書きしない)。言語は kit の `--language` で指定する。
@@ -64,6 +71,41 @@ npx github:sudabon/openspec_mockup_comparison update
 ```
 usage: openspec-e2e-mockup-kit [install|update] [--force] [--dry-run] [--target <dir>] [--e2e-root <path>] [--mockup-root <path>] [--language <lang>]
 ```
+
+### 0.1.0 から更新する
+
+`update` は内容の異なるファイルを上書きしないので、新しいスキーマと CI ゲートの修正を取り込むには `--force` が要る。
+`--force` は、記入済みの `fixtures/README.md` や編集したスキルも kit の内容で上書きする。
+git で戻せるように、作業内容をコミットしてから次の順で実行する。
+
+```bash
+# 1. スキルを .agents/skills へ移し、内容の異なるファイルの一覧を確認する(上書きはしない)
+npx github:sudabon/openspec_mockup_comparison update
+git add -A && git commit -m "openspec-e2e-mockup-kit: スキルの配置を移行"
+
+# 2. kit の内容で上書きし、変わったファイルを確認する
+npx github:sudabon/openspec_mockup_comparison update --force
+git status --short
+
+# 3. 自分で記入・編集したファイルだけを戻す(パスは E2E ルートに合わせる)
+git checkout -- tests/e2e/fixtures/README.md
+
+# 4. スキーマを確認してコミットする
+openspec schema validate spec-driven-e2e-mockup
+git add -A && git commit -m "openspec-e2e-mockup-kit: 0.2.0 へ更新"
+```
+
+`.agents/` や `.claude/` を `.gitignore` に入れているリポジトリでは、`git add -A` で移行先のスキルが追加されず、
+以前コミットしたスキルの削除だけが記録されることがある。スキルをリポジトリで共有する場合は、手順 1 のコミットの前に
+次を実行する。一度追跡されれば、以後の変更は通常どおりコミットされる。
+
+```bash
+git add -f .agents/skills/e2e-conventions .agents/skills/mockup-compare-review \
+  .claude/skills/e2e-conventions .claude/skills/mockup-compare-review
+```
+
+進行中の change にも新しい指示が適用されるが、作成済みのアーティファクトは変わらない。
+元に戻すときは、2 つのコミットを revert する。
 
 ## ルートの自動判別
 
@@ -102,8 +144,9 @@ E2E ルート: tests/e2e  (既定値(検出できず))
 | 配置先 | 内容 |
 |--------|------|
 | `openspec/schemas/spec-driven-e2e-mockup/` | 合成スキーマ。`spec-driven-e2e` に `mockup-compare` アーティファクトを追加したもの |
-| `.claude/skills/e2e-conventions/SKILL.md` | Playwright E2E の実装規約(e2e kit と同一) |
-| `.claude/skills/mockup-compare-review/SKILL.md` | 差分超過した VC を AI が見比べて分類する手順 |
+| `.agents/skills/e2e-conventions/SKILL.md` | Playwright E2E の実装規約(e2e kit と同一) |
+| `.agents/skills/mockup-compare-review/SKILL.md` | 差分超過した VC を AI が見比べて分類する手順 |
+| `.claude/skills/e2e-conventions`, `.claude/skills/mockup-compare-review` | 上記スキルへの相対リンク(Claude Code など、`.agents/skills/` を読まないツール向け) |
 | `<e2eRoot>/support/mockup-compare.ts` | モック比較ヘルパー `compareWithMockup` |
 | `<e2eRoot>/fixtures/README.md` | シード fixture の対応表テンプレート(e2e kit と同一) |
 | `scripts/e2e-report.mjs` | Playwright JSON レポートから TP-ID 別の結果表を出す(e2e kit と同一) |
@@ -117,6 +160,35 @@ E2E ルート: tests/e2e  (既定値(検出できず))
 `spec-driven-e2e-mockup` へ自動で切り替える。進行中の change は各自の `.openspec.yaml` に記録されたスキーマのまま動く。
 それ以外の値(例: `quality-driven`)は変更せず、警告と change 単位で指定する方法(`--schema spec-driven-e2e-mockup`)を表示する。
 
+### プリセットとの併用
+
+OpenSpec 2.4 以降のプリセットをリンクしたプロジェクトでは、新しい change は `config.yaml` の `schema:` ではなく
+プリセットのスキーマを使う。プリセットが別のスキーマを指していると `test-plan` と `mockup-compare` は作られないため、
+kit は `install` と `update` のたびに警告を表示する。これらを使う change は、スキーマを指定して作成する。
+
+```bash
+openspec new change <name> --schema spec-driven-e2e-mockup
+```
+
+スキーマを指定した change にはプリセットの rules や context も適用されない。両方を使いたい場合は、
+プリセット側の `schema:` を `spec-driven-e2e-mockup` にし、スキーマ一式をプリセットのリポジトリの `schemas/` にも置く。
+
+### スキルの置き場所
+
+OpenSpec 2.0 以降と同じく、実体を `.agents/skills/` に 1 つだけ置き、`.claude/skills/` からは相対リンクで参照する。
+`openspec update` や、OpenSpec のスキルをグローバルへ切り替える操作をしても、どちらも残る。
+
+0.1.0 では `.claude/skills/` に実体を置いていた。`update` を実行すると、編集した内容を保ったまま `.agents/skills/` へ
+移し、元の場所をリンクに置き換える。判定はスキルごとに行い、次の場合はリンクに置き換えず、警告を表示する。
+
+- `.claude/skills/` と `.agents/skills/` の両方に、内容の異なる同名のスキルがある
+  (`--force` を付けると両方を kit の内容で上書きし、ほかのファイルがなければリンクにする)
+- `.claude/skills/<skill>` が別の場所を指すリンクになっている
+
+リンクを作れない環境では、`.claude/skills/<skill>/` に同じ内容のコピーを置く。
+Windows でコミット済みのリンクを正しくチェックアウトするには、OpenSpec 自身のリンクと同じく、
+`git config --global core.symlinks true` と開発者モードの両方が必要になる。
+
 ### config.yaml の context
 
 kit の行は `context: |` の**内側**にマーカーで囲んで置き、update ではマーカーの間だけを書き換える。
@@ -126,10 +198,10 @@ kit の行は `context: |` の**内側**にマーカーで囲んで置き、upda
 context: |
   Language: Japanese
   # --- openspec-e2e-mockup-kit ---
-  E2Eテスト: Playwright。実装規約は .claude/skills/e2e-conventions/SKILL.md に従う。
+  E2Eテスト: Playwright。実装規約は .agents/skills/e2e-conventions/SKILL.md に従う。
   テストには必ず @<change-id> と @TP-NNN タグを付ける。
   モック比較: モックルートは mockup/。比較テストは tests/e2e/support/mockup-compare.ts の compareWithMockup で書き、@<change-id> と @VC-NNN タグを付ける。
-  モック比較の差分超過は .claude/skills/mockup-compare-review/SKILL.md の手順でレビューする(閾値やテストは変更しない)。
+  モック比較の差分超過は .agents/skills/mockup-compare-review/SKILL.md の手順でレビューする(閾値やテストは変更しない)。
   # --- /openspec-e2e-mockup-kit ---
 ```
 
@@ -149,6 +221,8 @@ mockup-compare-results/
      許容差分率を記録する。モックと比較しないシナリオは理由とともに「比較対象外」に書く。画面変更の無い change は
      「比較対象なし」とその理由だけを書く
    - `test-plan.md`: E2E 観点(TP-001 から連番)。見た目の一致は VC に任せ、TP は振る舞いに集中する
+   - `tasks.md`: TP-ID・VC-ID ごとに、テストの実装タスクを 1 つずつ置く。テストだけを最後にまとめず、対象の振る舞いや
+     画面を実装するタスク群の中に置く。複数のタスク群にまたがるものは、それが完成する最後のタスク群に置く
 2. **レビュー** — 人間のレビューポイント。とくに、モックのダミーデータが写る領域がマスク対象になっているか、
    モック専用の要素(説明バーなど)が非表示対象になっているかを見る。データの差を許容差分率で吸収してはならない
 3. **apply** — `tasks.md` の TP-ID・VC-ID にそれぞれ 1:1 で対応する実装タスクを消化する。
@@ -236,7 +310,7 @@ mockup-compare.md の観点表から VC-ID を拾い、meta.json と突き合わ
 
 ## AI 目視レビュー(mockup-compare-review)
 
-ピクセル差分は「違う」ことしか教えてくれない。`.claude/skills/mockup-compare-review/SKILL.md` は、差分超過した
+ピクセル差分は「違う」ことしか教えてくれない。`.agents/skills/mockup-compare-review/SKILL.md` は、差分超過した
 VC について AI エージェントに画像を見比べさせ、差分の原因を次の 5 つに分類して
 `openspec/changes/<change-id>/mockup-review.md` に書かせる。
 
@@ -274,6 +348,8 @@ jobs:
 1. `scripts/check-test-plan.sh` — PR に差分のある change(archive を除く)について、`test-plan.md` と
    `mockup-compare.md` があること、`@<change-id>` タグのテストがあること、mockup-compare.md の VC-ID ごとに
    `@<change-id>` と `@VC-NNN` を持つテストファイルがあることを検証する。「比較対象なし」の change は VC の検証をスキップする
+   - openspec の差分がない PR と、change をアーカイブするだけの PR は、対象なしとして成功する
+   - 比較元の ref が見つからないときは、git のエラーを表示して失敗する
 2. change スコープの Playwright 実行 — `--grep "@(<change-ids>)|@smoke"`。change の差分が無い PR では `@smoke` だけを実行する
 3. `scripts/mockup-report.mjs` の出力をジョブサマリーに転記する(テストが失敗しても出す。失敗や未実行の VC があればジョブを失敗にする)
 4. `mockup-compare-results/` を artifact `mockup-compare-results` としてアップロードする
@@ -295,6 +371,8 @@ npx github:sudabon/openspec_mockup_comparison install
   本 kit のマーカーブロックに置き換わり、マーカーの外の行は残る
 - e2e kit と内容が同じファイル(e2e-conventions、e2e-report.mjs、fixtures README、playwright.config.ts)はスキップし、
   以後は本 kit の管理下に置く
+- e2e kit 0.2.0 以前からの移行では、`.claude/skills/e2e-conventions/` にあるスキルを `.agents/skills/` へ移し、元の場所を
+  リンクに置き換える。fixtures README はスキルのパスが変わっているため、差分ありとして表示されスキップされる
 - `scripts/check-test-plan.sh` は本 kit で VC の検証を追加しているため、差分ありとして表示されスキップされる。
   手を加えていなければ、内容を確認したうえで `update --force` で更新する
 - `openspec/schemas/spec-driven-e2e/` と `.openspec-e2e-kit.json` は削除しない(進行中の change が使い続けられるようにするため)
@@ -309,6 +387,10 @@ npx github:sudabon/openspec_mockup_comparison install
 `spec-driven-e2e-mockup` はビルトインスキーマ `spec-driven` の fork なので、OpenSpec 本体のスキーマ形式が変わったら
 追従が必要になる。アップグレード後は、対象リポジトリで validate と実際の change フローを確認する。
 
+本家 `spec-driven` の指示やテンプレートの改善は、上流の e2e kit を経由して本 kit に取り込み、kit の更新として配布する。
+導入先の schema.yaml を直接書き換えると、以後の `update` で差分として扱われる。どのバージョンの本家に追従しているかは
+[UPSTREAM.md](UPSTREAM.md) に記録している。
+
 ```bash
 openspec schema validate spec-driven-e2e-mockup
 openspec new change tmp-upgrade-check
@@ -319,6 +401,21 @@ openspec status --change tmp-upgrade-check
 openspec instructions mockup-compare --change tmp-upgrade-check | head -30
 #   <project_context> にモックルートと @VC-NNN の規約行が入っていること
 ```
+
+### OpenSpec 1.x から 2.x への移行
+
+OpenSpec 2.0 で、スキルの置き場所が `.agents/skills/` に一本化され、`/opsx:*` コマンドが廃止された。
+kit のスキル・スキーマ・config.yaml はそのまま使えるので、kit 側の作業は無い。
+
+1. 作業中の変更をコミットしてから、CLI を更新する(npm で入れる場合は Node.js 22.20 以降が必要)
+2. 対象リポジトリで `openspec update` を実行する。`openspec update --dry-run` で変更内容を先に確認できる。
+   スキルの置き場所を聞かれたら、リポジトリに残すかグローバルに切り替えるかを選ぶ
+3. 上のコマンドで validate と change フローを確認し、結果をコミットする
+
+- コマンドはスキルに置き換わる。`/opsx:propose` は `/openspec-propose`、`/opsx:apply` は `/openspec-apply-change` になる
+  (Codex では `$openspec-propose` のように呼ぶ)
+- スキルをリポジトリに残す場合は、`.gitignore` が `.agents/` や `.claude/` を除外していないか確認する。除外していると、
+  古いファイルの削除だけがコミットされ、新しいスキルとリンクが入らない
 
 ## 上流 (openspec_e2e_test) の取り込み
 
@@ -337,7 +434,8 @@ npm test                          # test/selftest.sh
 `npm test` は `/tmp` にサンドボックスを作り、導入・冪等性・ルート判別・e2e kit からの移行・スキーマの validate と
 change フロー・上流スキーマとの差分・レポータ・check-test-plan・比較ヘルパー(Playwright)を検証する。
 `openspec` CLI が無い環境ではスキーマ関連のステップを、Playwright や pngjs / pixelmatch・ブラウザが無い環境では
-比較ヘルパーのステップを skip する。
+比較ヘルパーのステップを skip する。`openspec` は `/tmp` 配下に隔離した HOME で呼ぶので、開発者のグローバルな
+スキルや設定は変わらない。
 
 インストーラ(`install.mjs`)は Node 標準ライブラリだけで書いており、外部依存を持たない。
 devDependencies は selftest 専用で、配布物には含まれない。
