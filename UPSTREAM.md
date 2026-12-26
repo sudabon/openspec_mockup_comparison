@@ -9,8 +9,8 @@
 |------|----|
 | リポジトリ | https://github.com/sudabon/openspec_e2e_test |
 | ブランチ | main |
-| コミット | `bfcaa05d660a966348f68d6b14d31b1f05ccbba3` |
-| 上流バージョン | openspec-e2e-kit v0.3.1 |
+| コミット | `960f01ec016f9d6a3a919f378baab60265e5ebe0` |
+| 上流バージョン | openspec-e2e-kit v0.3.2 |
 | 取り込み日 | 2026-12-26 |
 | 基準とする本家 OpenSpec | 2.4.2(ビルトインスキーマ `spec-driven` の記述を取り込んだバージョン) |
 
@@ -18,7 +18,7 @@
 
 | 上流のパス | 本 kit での扱い |
 |-----------|----------------|
-| `install.mjs` | 本 kit 用に改変(スキーマ名・記録ファイル・マーカー・モックルート判別・移行処理・2 つのスキルの配置・スキル内の相対リンクの維持・dry-run の予告の修正) |
+| `install.mjs` | 本 kit 用に改変(スキーマ名・記録ファイル・マーカー・モックルート判別・移行処理・2 つのスキルの配置) |
 | `payload/.agents/skills/e2e-conventions/SKILL.md` | 上流と同一に保つ |
 | `payload/scripts/e2e-report.mjs` | 上流と同一に保つ |
 | `payload/scripts/check-test-plan.sh` | change の選択は上流と同一に保ち、mockup-compare.md と `@VC-NNN` の検証を追記 |

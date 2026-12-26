@@ -22,7 +22,7 @@
 - **THEN** usage が表示され、終了コードは 0 以外になる
 
 ### Requirement: 冪等性と利用者変更の保護
-update は、内容が同じファイルを黙ってスキップする。導入先で内容が変わっているファイルは上書きせず、unified diff を表示してスキップする。スキップしたファイルは最後に一覧で SHALL 表示する。`--force` を付けた場合だけ、kit 側の内容で上書きする。
+update は、内容が同じファイルを黙ってスキップする。導入先で内容が変わっているファイルは上書きせず、unified diff を表示してスキップする。スキップしたファイルは最後に一覧で SHALL 表示する。`--force` を付けた場合だけ、kit 側の内容で上書きする。上書きするファイルがリンクの場合は、リンクを通常のファイルに置き換え、リンク先のファイルは変更しない。
 
 #### Scenario: 2 回目の導入
 - **WHEN** install を 2 回続けて実行する
@@ -31,6 +31,10 @@ update は、内容が同じファイルを黙ってスキップする。導入�
 #### Scenario: 利用者が編集したファイル
 - **WHEN** 導入先で `.agents/skills/mockup-compare-review/SKILL.md` を編集した後に update を実行する
 - **THEN** そのファイルは上書きされず、diff と「スキップ」の一覧が表示される
+
+#### Scenario: リンクになっているファイルの上書き
+- **WHEN** `.agents/skills/e2e-conventions/SKILL.md` が、利用者のファイルへのリンクになっているリポジトリで `update --force` を実行する
+- **THEN** `SKILL.md` は kit の内容の通常のファイルになり、リンク先のファイルは変更されない
 
 ### Requirement: ルートの自動判別
 インストーラは E2E ルートを、取り込み元 kit と同じ優先順で SHALL 判別する（明示指定、記録値、Playwright の testDir、既存ディレクトリ、既定値 `tests/e2e`）。

@@ -76,6 +76,7 @@ usage: openspec-e2e-mockup-kit [install|update] [--force] [--dry-run] [--target 
 
 `update` は内容の異なるファイルを上書きしないので、新しいスキーマと CI ゲートの修正を取り込むには `--force` が要る。
 `--force` は、記入済みの `fixtures/README.md` や編集したスキルも kit の内容で上書きする。
+リンクになっているファイルは通常のファイルに置き換え、リンク先のファイルは変更しない。
 git で戻せるように、作業内容をコミットしてから次の順で実行する。
 
 ```bash
@@ -92,7 +93,7 @@ git checkout -- tests/e2e/fixtures/README.md
 
 # 4. スキーマを確認してコミットする
 openspec schema validate spec-driven-e2e-mockup
-git add -A && git commit -m "openspec-e2e-mockup-kit: 0.2.1 へ更新"
+git add -A && git commit -m "openspec-e2e-mockup-kit: 0.2.2 へ更新"
 ```
 
 `.agents/` や `.claude/` を `.gitignore` に入れているリポジトリでは、`git add -A` で移行先のスキルが追加されず、
