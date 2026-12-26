@@ -92,7 +92,7 @@ git checkout -- tests/e2e/fixtures/README.md
 
 # 4. スキーマを確認してコミットする
 openspec schema validate spec-driven-e2e-mockup
-git add -A && git commit -m "openspec-e2e-mockup-kit: 0.2.0 へ更新"
+git add -A && git commit -m "openspec-e2e-mockup-kit: 0.2.1 へ更新"
 ```
 
 `.agents/` や `.claude/` を `.gitignore` に入れているリポジトリでは、`git add -A` で移行先のスキルが追加されず、
@@ -205,6 +205,12 @@ context: |
   モック比較の差分超過は .agents/skills/mockup-compare-review/SKILL.md の手順でレビューする(閾値やテストは変更しない)。
   # --- /openspec-e2e-mockup-kit ---
 ```
+
+古い e2e kit は、マーカーで `context: |` ごと囲んでいた。この旧形式を見つけた場合は、kit 以外の行を保持したまま
+上の形へ移行する。旧形式のリポジトリで `openspec init --scope project` を実行すると、`skillsScope: project` が
+マーカーの中に入る。本 kit 0.2.0 以前と e2e kit 0.2.0〜0.3.0 は、この行を `context: |` の直後に移して config.yaml を
+壊していた。壊れていてもエラーは出ず、新しい change が `spec-driven` で作られて `mockup-compare` と `test-plan` が抜ける。
+0.2.1 以降の `update` は `skillsScope` などの独立した設定を context の外に保ち、壊れた config.yaml も直す。
 
 `mockup-compare-results/` は比較のたびに作り直される出力なので、導入先の `.gitignore` に追加しておく
 (インストーラは自動では追記しない)。
