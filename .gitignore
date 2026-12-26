@@ -25,8 +25,8 @@ node_modules/
 .cursorignore
 .cursorindexingignore
 
-# 配布物の .claude/ は追跡する(上の .claude/ はリポジトリ直下の作業用)
-!payload/.claude/
+# 配布物の .agents/ は追跡する(上の .agents/ はリポジトリ直下の作業用)
+!payload/.agents/
 
 # Mockup compare results
 **mockup-compare-results/

@@ -27,4 +27,4 @@
 ## タグ対応
 - すべての比較テストに `@<change-id>` と `@VC-NNN` を付与すること
 - 比較テストは `tests/e2e/support/mockup-compare.ts` の `compareWithMockup` で実装すること
-- 差分超過で失敗した VC は `.claude/skills/mockup-compare-review/SKILL.md` の手順でレビューする
+- 差分超過で失敗した VC は `.agents/skills/mockup-compare-review/SKILL.md` の手順でレビューする

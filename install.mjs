@@ -2,7 +2,10 @@
 // openspec-e2e-mockup-kit installer.
 // openspec_e2e_test (openspec-e2e-kit) の installer を fork したもの。取り込み元は UPSTREAM.md を参照。
 // Node 標準ライブラリのみで実装する(外部依存を持たせない)。
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync, chmodSync } from 'node:fs';
+import {
+  readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, lstatSync, existsSync, chmodSync,
+  symlinkSync, readlinkSync, realpathSync, renameSync, rmSync, cpSync, mkdtempSync,
+} from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
@@ -18,11 +21,23 @@ const MARKER_END = `# --- /${KIT_NAME} ---`;
 const E2E_KIT_STAMP_FILE = '.openspec-e2e-kit.json';
 const E2E_KIT_MARKER_START = '# --- openspec-e2e-kit ---';
 const E2E_KIT_MARKER_END = '# --- /openspec-e2e-kit ---';
+
+// kit が配布するスキル。OpenSpec 2.0 と同じく実体は .agents/skills に置き、
+// .agents/skills を読まないツール(Claude Code など)のために .claude/skills からリンクする。
+const SKILLS = ['e2e-conventions', 'mockup-compare-review'];
+const skillDir = name => `.agents/skills/${name}`;
+const skillLink = name => `.claude/skills/${name}`;
+
 const E2E_CONTEXT_LINES = [
-  'E2Eテスト: Playwright。実装規約は .claude/skills/e2e-conventions/SKILL.md に従う。',
+  `E2Eテスト: Playwright。実装規約は ${skillDir('e2e-conventions')}/SKILL.md に従う。`,
   'テストには必ず @<change-id> と @TP-NNN タグを付ける。',
 ];
-// ルートを含むため行の先頭で kit の行かを判定する(ルート変更後の古い行を kit の行として扱う)
+// 過去の版(e2e kit を含む)が E2E_CONTEXT_LINES として書いた行。利用者の行と取り違えて残さないために持つ。
+// E2E_CONTEXT_LINES を変えるときは、変更前の行をここへ加える。
+const RETIRED_E2E_CONTEXT_LINES = [
+  'E2Eテスト: Playwright。実装規約は .claude/skills/e2e-conventions/SKILL.md に従う。',
+];
+// ルートやスキルのパスを含むため、行の先頭で kit の行かを判定する(変更前の古い行も kit の行として扱う)
 const MOCKUP_CONTEXT_PREFIXES = ['モック比較: モックルートは ', 'モック比較の差分超過は '];
 
 /** config.yaml の context に書く kit の行 */
@@ -30,13 +45,14 @@ function contextLines(e2eRoot, mockupRoot) {
   return [
     ...E2E_CONTEXT_LINES,
     `${MOCKUP_CONTEXT_PREFIXES[0]}${mockupRoot}/。比較テストは ${e2eRoot}/support/mockup-compare.ts の compareWithMockup で書き、@<change-id> と @VC-NNN タグを付ける。`,
-    `${MOCKUP_CONTEXT_PREFIXES[1]}.claude/skills/mockup-compare-review/SKILL.md の手順でレビューする(閾値やテストは変更しない)。`,
+    `${MOCKUP_CONTEXT_PREFIXES[1]}${skillDir('mockup-compare-review')}/SKILL.md の手順でレビューする(閾値やテストは変更しない)。`,
   ];
 }
 
 function isKitContextLine(line) {
   const t = line.trim();
-  return E2E_CONTEXT_LINES.includes(t) || MOCKUP_CONTEXT_PREFIXES.some(p => t.startsWith(p));
+  return E2E_CONTEXT_LINES.includes(t) || RETIRED_E2E_CONTEXT_LINES.includes(t)
+    || MOCKUP_CONTEXT_PREFIXES.some(p => t.startsWith(p));
 }
 
 const SCHEMA_NAME = 'spec-driven-e2e-mockup';
@@ -55,8 +71,8 @@ const E2E_ROOT_DEFAULT = 'tests/e2e';
 
 // 内容に E2E ルートのパスを含み、置換が必要なファイル(payload 相対)
 const E2E_PATH_FILES = new Set([
-  '.claude/skills/e2e-conventions/SKILL.md',
-  '.claude/skills/mockup-compare-review/SKILL.md',
+  `${skillDir('e2e-conventions')}/SKILL.md`,
+  `${skillDir('mockup-compare-review')}/SKILL.md`,
   'openspec/schemas/spec-driven-e2e-mockup/schema.yaml',
   'openspec/schemas/spec-driven-e2e-mockup/templates/mockup-compare.md',
   'openspec/schemas/spec-driven-e2e-mockup/templates/tasks.md',
@@ -74,7 +90,7 @@ const MOCKUP_ROOT_RE = /(?<![\w.\-/])mockup\//g;
 
 // 内容にモックルートのパスを含み、置換が必要なファイル(payload 相対)
 const MOCKUP_PATH_FILES = new Set([
-  '.claude/skills/mockup-compare-review/SKILL.md',
+  `${skillDir('mockup-compare-review')}/SKILL.md`,
   'openspec/schemas/spec-driven-e2e-mockup/schema.yaml',
   'openspec/schemas/spec-driven-e2e-mockup/templates/mockup-compare.md',
   'tests/e2e/support/mockup-compare.ts',
@@ -290,6 +306,87 @@ function transformContent(rel, buf, e2eRoot, mockupRoot) {
   return Buffer.from(text, 'utf8');
 }
 
+// ---------------------------------------------------------------- スキルの配置
+
+function tryRealpath(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** 2つのディレクトリのファイル構成と内容が同じか。通常ファイルとディレクトリ以外があれば違うとみなす */
+function sameTree(a, b) {
+  const names = readdirSync(a).sort();
+  if (names.join('\0') !== readdirSync(b).sort().join('\0')) return false;
+  return names.every(name => {
+    const [pathA, pathB] = [join(a, name), join(b, name)];
+    const [statA, statB] = [lstatSync(pathA), lstatSync(pathB)];
+    if (statA.isDirectory() && statB.isDirectory()) return sameTree(pathA, pathB);
+    return statA.isFile() && statB.isFile() && readFileSync(pathA).equals(readFileSync(pathB));
+  });
+}
+
+/**
+ * .claude 側のスキルの状態を調べる。
+ *   absent   何もない
+ *   linked   .agents 側と同じ場所を指している(.claude/skills 自体がリンクの場合も含む)
+ *   legacy   実体があり、.agents 側にはない(v0.1.0 と、e2e kit v0.2.0 までの配置)
+ *   copy     両方に実体があり、内容が同じ
+ *   conflict 両方に実体があり、内容が異なる
+ *   foreign  別の場所を指すリンク、またはディレクトリではないもの
+ */
+function skillState(target, name) {
+  const dir = join(target, skillDir(name));
+  const link = join(target, skillLink(name));
+  const [parentDir, parentLink] = [tryRealpath(dirname(dir)), tryRealpath(dirname(link))];
+  if (parentDir && parentDir === parentLink) return 'linked';
+  const stat = lstatSync(link, { throwIfNoEntry: false });
+  if (!stat) return 'absent';
+  const realDir = tryRealpath(dir);
+  if (realDir && realDir === tryRealpath(link)) return 'linked';
+  if (stat.isSymbolicLink()) {
+    // .agents 側がまだ無いだけの、正しい向きのリンク
+    return resolve(dirname(link), readlinkSync(link)) === dir ? 'linked' : 'foreign';
+  }
+  if (!stat.isDirectory()) return 'foreign';
+  if (!realDir) return 'legacy';
+  return sameTree(link, dir) ? 'copy' : 'conflict';
+}
+
+/**
+ * .claude 側を .agents 側へのリンクにする。リンクを作れない環境では内容のコピーを置く。
+ * @param {'absent'|'copy'|'stale'} state stale は、kit が .agents 側だけを更新して古くなったコピー
+ * @returns {string|null} 行った操作。変更がなければ null
+ */
+function linkSkill(target, name, state) {
+  const dir = join(target, skillDir(name));
+  const link = join(target, skillLink(name));
+  const parent = dirname(link);
+  mkdirSync(parent, { recursive: true });
+  // 作れることを確かめてから既存のコピーを消せるよう、一意な作業ディレクトリに作って移す
+  const work = mkdtempSync(join(parent, `.${name}-`));
+  const temp = join(work, 'link');
+  try {
+    try {
+      // リンク先は、移した後の場所(parent)から見た相対パス
+      symlinkSync(relative(realpathSync(parent), realpathSync(dir)), temp, 'dir');
+    } catch {
+      if (state === 'copy') return null;
+      cpSync(dir, link, { recursive: true });
+      return state === 'stale'
+        ? `${skillLink(name)} のコピーを ${skillDir(name)} に合わせて更新`
+        : `${skillLink(name)} に ${skillDir(name)} のコピーを作成(この環境ではリンクを作れないため)`;
+    }
+    if (state !== 'absent') rmSync(link, { recursive: true });
+    renameSync(temp, link);
+    return `${skillLink(name)} を ${skillDir(name)} へのリンクとして作成`;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 // ---------------------------------------------------------------- モックルート検出
 
 /** dir 配下(深さ制限付き)に .html があるか */
@@ -395,6 +492,16 @@ function findTopLevelKey(lines, key) {
   return null;
 }
 
+/** トップレベルの `presets:` に要素があるか。プリセットの中身は見ない(リモートにあり、取得に CLI が要るため) */
+function hasLinkedPresets(lines) {
+  const key = findTopLevelKey(lines, 'presets');
+  if (!key) return false;
+  const inline = key.value.replace(/(^|\s+)#.*$/, '');
+  if (inline) return !/^(\[\s*\]|null|~)$/.test(inline);
+  const next = lines.slice(key.index + 1).find(l => l.trim() !== '' && !l.trim().startsWith('#'));
+  return next !== undefined && /^\s*-(\s|$)/.test(next);
+}
+
 function findMarkerRange(lines, startMarker = MARKER_START, endMarker = MARKER_END) {
   const start = lines.findIndex(l => l.trim() === startMarker);
   if (start === -1) return null;
@@ -462,6 +569,16 @@ function mergeConfig(original, language, ctxLines) {
       `openspec/config.yaml の schema が '${schemaValue}' です。` +
       `'${SCHEMA_NAME}' へは自動変更しません。E2E・モック比較のアーティファクトを使うには手動で変更してください。` +
       `\n  change 単位なら: openspec new change <name> --schema ${SCHEMA_NAME}`
+    );
+  }
+
+  // --- プリセット(OpenSpec 2.4 以降)---
+  if (hasLinkedPresets(lines)) {
+    warnings.push(
+      'openspec/config.yaml にプリセットがリンクされています。新しい change は schema: の値ではなく' +
+      'プリセットのスキーマを使うため、test-plan と mockup-compare が作られないことがあります。' +
+      `\n  '${SCHEMA_NAME}' を使う change は、スキーマを指定して作成してください:` +
+      `\n    openspec new change <name> --schema ${SCHEMA_NAME}`
     );
   }
 
@@ -677,9 +794,30 @@ async function main() {
   const created = [];
   const overwritten = [];
   const skipped = [];   // 内容が異なるため skip したファイル
+  const skillNotes = []; // スキルの移行とリンクの報告
   const warnings = [];
 
-  // 2. payload の再帰コピー
+  // 2. 旧配置のスキルを .agents 側へ移す。編集済みでも内容を変えずに移し、
+  //    差分の扱いは次のコピー処理(通常の diff と skip)に任せる
+  const skills = SKILLS.map(name => ({
+    name, dir: skillDir(name), link: skillLink(name), before: skillState(opts.target, name),
+  }));
+  for (const skill of skills) {
+    if (skill.before !== 'legacy') continue;
+    planned.push(`move    ${skill.link} → ${skill.dir}`);
+    skillNotes.push(`${skill.link} を ${skill.dir} へ移行`);
+    if (!opts.dryRun) {
+      mkdirSync(dirname(join(opts.target, skill.dir)), { recursive: true });
+      renameSync(join(opts.target, skill.link), join(opts.target, skill.dir));
+    }
+  }
+  /** 配置先がスキルの実体側なら、同じファイルの .claude 側のパス。スキル以外は null */
+  const linkSidePath = (rel, state) => {
+    const skill = skills.find(s => s.before === state && rel.startsWith(`${s.dir}/`));
+    return skill ? skill.link + rel.slice(skill.dir.length) : null;
+  };
+
+  // 3. payload の再帰コピー
   for (const rel of walkFiles(PAYLOAD)) {
     const src = join(PAYLOAD, rel);
     const content = transformContent(rel, readFileSync(src), e2eRoot, mockupRoot);
@@ -703,9 +841,19 @@ async function main() {
       }
     }
 
-    const dest = join(opts.target, destRel);
+    placeFile(rel, destRel, content);
+    // 両方に異なる実体があるときは、.claude 側も同じ規則(diff と skip、--force で上書き)で扱う
+    const conflictRel = linkSidePath(destRel, 'conflict');
+    if (conflictRel) placeFile(rel, conflictRel, content);
+  }
 
-    if (!existsSync(dest)) {
+  function placeFile(rel, destRel, content) {
+    const src = join(PAYLOAD, rel);
+    const dest = join(opts.target, destRel);
+    // dry-run では、移行するファイルがまだ旧い場所にある
+    const current = join(opts.target, (opts.dryRun && linkSidePath(destRel, 'legacy')) || destRel);
+
+    if (!existsSync(current)) {
       planned.push(`create  ${destRel}`);
       created.push(destRel);
       if (!opts.dryRun) {
@@ -713,11 +861,11 @@ async function main() {
         writeFileSync(dest, content);
         if (destRel.endsWith('.sh')) applyExecBit(src, dest);
       }
-      continue;
+      return;
     }
 
-    const existing = readFileSync(dest);
-    if (existing.equals(content)) continue; // 同一内容 → サイレント skip
+    const existing = readFileSync(current);
+    if (existing.equals(content)) return; // 同一内容 → サイレント skip
 
     if (opts.force) {
       planned.push(`overwrite ${destRel}`);
@@ -734,7 +882,32 @@ async function main() {
     }
   }
 
-  // 3. openspec/config.yaml のマージ
+  // 4. .claude 側をリンクにする。コピー処理で状態が変わるため調べ直す
+  for (const skill of skills) {
+    let after = opts.dryRun ? skill.before : skillState(opts.target, skill.name);
+    // 更新前に同じ内容だったコピーとの食い違いは、kit が .agents 側を更新して生じたもの。
+    // 利用者の編集は含まれないので、警告せずに追随させる
+    if (skill.before === 'copy' && after === 'conflict') after = 'stale';
+    if (opts.dryRun) {
+      if (['absent', 'legacy', 'copy'].includes(after)) planned.push(`link    ${skill.link} → ${skill.dir}`);
+    } else if (['absent', 'copy', 'stale'].includes(after)) {
+      const note = linkSkill(opts.target, skill.name, after);
+      if (note) skillNotes.push(note);
+    }
+    if (after === 'conflict') {
+      warnings.push(
+        `${skill.link} と ${skill.dir} の内容が異なるため、リンクに置き換えません。\n` +
+        `  必要な内容を ${skill.dir} にまとめ、${skill.link} を削除してから update を実行してください。`
+      );
+    } else if (after === 'foreign') {
+      warnings.push(
+        `${skill.link} は ${skill.dir} へのリンクではないため、変更しません。\n` +
+        `  kit のスキルを使うには、${skill.link} を削除してから update を実行してください。`
+      );
+    }
+  }
+
+  // 5. openspec/config.yaml のマージ
   const configPath = join(opts.target, 'openspec', 'config.yaml');
   const configBefore = existsSync(configPath) ? readFileSync(configPath, 'utf8') : null;
   const merged = mergeConfig(configBefore, opts.language, contextLines(e2eRoot, mockupRoot));
@@ -747,7 +920,7 @@ async function main() {
     }
   }
 
-  // 4. インストールスタンプ(version かルートが変わったときだけ書く。no-op の update で git 差分を作らない)
+  // 6. インストールスタンプ(version かルートが変わったときだけ書く。no-op の update で git 差分を作らない)
   const stampChanged = stampData?.version !== version || stampData?.e2eRoot !== e2eRoot
     || stampData?.mockupRoot !== mockupRoot;
   if (stampChanged) {
@@ -760,7 +933,7 @@ async function main() {
     }
   }
 
-  // 5. 結果表示
+  // 7. 結果表示
   if (opts.dryRun) {
     console.log('\n実行予定の操作(書き込みは行っていません):');
     if (planned.length === 0) console.log('  (なし)');
@@ -768,8 +941,9 @@ async function main() {
   } else {
     console.log('');
     console.log(`作成: ${created.length} 件 / 上書き: ${overwritten.length} 件 / 差分により skip: ${skipped.length} 件`);
+    for (const n of skillNotes) console.log(`  スキル: ${n}`);
     for (const n of merged.notes) console.log(`  config.yaml: ${n}`);
-    if (created.length === 0 && overwritten.length === 0 && merged.notes.length === 0) {
+    if (created.length === 0 && overwritten.length === 0 && skillNotes.length === 0 && merged.notes.length === 0) {
       console.log('  変更はありません(既に最新です)。');
     }
   }
@@ -794,6 +968,8 @@ async function main() {
   // openspec init 前に導入した場合の案内(config.yaml があると init --language はエラーになる)
   if (!existsSync(join(opts.target, 'openspec', 'specs'))) {
     console.log('\n次のステップ: openspec init --tools <tool>   # 例: --tools claude');
+    console.log('  ※ OpenSpec 2.1 以降では、スキルはグローバル(このマシンの全プロジェクト共通)に入ります。');
+    console.log('    このリポジトリに置く場合は --scope project を付けてください(2.1 以降のオプションです)。');
     console.log('  ※ openspec/config.yaml が既にあるため、openspec init に --language を付けるとエラーになります。');
     console.log('    言語はこの kit の --language で指定してください。');
   }

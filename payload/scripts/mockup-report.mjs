@@ -128,7 +128,7 @@ const failed = found.filter(r => !r.meta.pass).map(r => r.vc);
 const missing = rows.filter(r => !r.meta).map(r => r.vc);
 console.log(`\n合計 ${rows.length} 件: pass ${found.length - failed.length} / fail ${failed.length} / 未実行 ${missing.length}`);
 if (failed.length) {
-  console.log(`\n✗ 差分超過: ${failed.join(', ')}(画像は ${resultsDir}/<VC-ID>/。.claude/skills/mockup-compare-review/SKILL.md でレビューする)`);
+  console.log(`\n✗ 差分超過: ${failed.join(', ')}(画像は ${resultsDir}/<VC-ID>/。.agents/skills/mockup-compare-review/SKILL.md でレビューする)`);
 }
 if (missing.length) {
   console.log(`\n⚠ 未実行: ${missing.join(', ')} に対応する比較結果がありません(@VC-NNN のテストが未実装/未実行)`);
