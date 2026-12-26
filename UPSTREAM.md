@@ -28,7 +28,7 @@
 | `test/selftest.sh`, `test/fixtures/sample-results.json` | 本 kit 用に拡張 |
 | `test/fixtures/deny-symlink.mjs` | 上流と同一に保つ |
 | `.github/workflows/openspec-e2e-gate.yml` | `openspec-e2e-mockup-gate.yml` として拡張 |
-| `.gitignore` | `payload/.agents/` の追跡と `mockup-compare-results/` の除外を追記 |
+| `.gitignore` | OpenSpec のスキル(`.agents/skills/`、`.claude/skills/`)の追跡と `mockup-compare-results/` の除外を追記 |
 
 「上流と同一に保つ」ファイルは、パスも内容も上流と一致させる。e2e kit から移行するリポジトリで
 「内容が同じなのでスキップ」になり、利用者の変更検出がそのまま機能するようにするためである。

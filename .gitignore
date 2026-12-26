@@ -17,16 +17,15 @@ node_modules/
 # CodingAgent
 .cursor/
 .codex/
-.claude/
-.agents/
+# OpenSpec 2.x のスキルはリポジトリで共有する(実体は .agents/skills、.claude/skills はそこへのリンク)。
+# それ以外の .claude/ は各自の設定なので追跡しない
+/.claude/*
+!/.claude/skills/
 
 # Cursor
 .cursorrules
 .cursorignore
 .cursorindexingignore
-
-# 配布物の .agents/ は追跡する(上の .agents/ はリポジトリ直下の作業用)
-!payload/.agents/
 
 # Mockup compare results
 **mockup-compare-results/
