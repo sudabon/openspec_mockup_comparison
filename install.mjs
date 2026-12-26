@@ -6,7 +6,7 @@ import {
   readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, lstatSync, existsSync, chmodSync,
   symlinkSync, readlinkSync, realpathSync, renameSync, rmSync, cpSync, mkdtempSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 
@@ -316,15 +316,42 @@ function tryRealpath(path) {
   }
 }
 
+/** まだ無いパスも含めた実際の場所。無い部分は、存在する親の実際の場所に続ける */
+function expectedRealpath(path) {
+  return tryRealpath(path) ?? join(expectedRealpath(dirname(path)), basename(path));
+}
+
+/**
+ * dir 以下のファイルの内容。
+ * @param {Map<string, Buffer>} pending これから書き込む内容(dry-run 用)。実際のファイルより優先する
+ * @returns {Map<string, Buffer|null>|null} 通常ファイルとディレクトリ以外があれば null。空のディレクトリの値は null
+ */
+function readTree(dir, pending) {
+  const tree = new Map();
+  for (const [path, content] of pending) {
+    if (path.startsWith(dir + sep)) tree.set(relative(dir, path), content);
+  }
+  const walk = sub => {
+    const entries = readdirSync(join(dir, sub), { withFileTypes: true });
+    if (sub && entries.length === 0) tree.set(sub, null);
+    return entries.every(entry => {
+      const rel = join(sub, entry.name);
+      if (entry.isDirectory()) return walk(rel);
+      if (!entry.isFile()) return false;
+      if (!tree.has(rel)) tree.set(rel, readFileSync(join(dir, rel)));
+      return true;
+    });
+  };
+  return walk('') ? tree : null;
+}
+
 /** 2つのディレクトリのファイル構成と内容が同じか。通常ファイルとディレクトリ以外があれば違うとみなす */
-function sameTree(a, b) {
-  const names = readdirSync(a).sort();
-  if (names.join('\0') !== readdirSync(b).sort().join('\0')) return false;
-  return names.every(name => {
-    const [pathA, pathB] = [join(a, name), join(b, name)];
-    const [statA, statB] = [lstatSync(pathA), lstatSync(pathB)];
-    if (statA.isDirectory() && statB.isDirectory()) return sameTree(pathA, pathB);
-    return statA.isFile() && statB.isFile() && readFileSync(pathA).equals(readFileSync(pathB));
+function sameTree(a, b, pending) {
+  const [treeA, treeB] = [readTree(a, pending), readTree(b, pending)];
+  if (!treeA || !treeB || treeA.size !== treeB.size) return false;
+  return [...treeA].every(([rel, content]) => {
+    const other = treeB.get(rel);
+    return content && other ? content.equals(other) : content === other;
   });
 }
 
@@ -336,8 +363,9 @@ function sameTree(a, b) {
  *   copy     両方に実体があり、内容が同じ
  *   conflict 両方に実体があり、内容が異なる
  *   foreign  別の場所を指すリンク、またはディレクトリではないもの
+ * pending には、これから書き込む内容を渡す(dry-run で、書き込んだ後の状態を調べるため)。
  */
-function skillState(target, name) {
+function skillState(target, name, pending = new Map()) {
   const dir = join(target, skillDir(name));
   const link = join(target, skillLink(name));
   const [parentDir, parentLink] = [tryRealpath(dirname(dir)), tryRealpath(dirname(link))];
@@ -352,7 +380,61 @@ function skillState(target, name) {
   }
   if (!stat.isDirectory()) return 'foreign';
   if (!realDir) return 'legacy';
-  return sameTree(link, dir) ? 'copy' : 'conflict';
+  return sameTree(link, dir, pending) ? 'copy' : 'conflict';
+}
+
+/**
+ * 旧配置のスキルにある相対リンクのうち、.agents 側へ移すと参照先が変わるもの。
+ * @returns {{rel: string, text: string, type: string}[]} text は、移した後も元と同じ場所を指すリンクの内容
+ */
+function linksToRewrite(target, name) {
+  const from = realpathSync(join(target, skillLink(name)));
+  const to = expectedRealpath(join(target, skillDir(name)));
+  const found = [];
+  const walk = sub => {
+    for (const entry of readdirSync(join(from, sub), { withFileTypes: true })) {
+      const rel = join(sub, entry.name);
+      if (entry.isDirectory()) walk(rel);
+      if (!entry.isSymbolicLink()) continue;
+      const path = join(from, rel);
+      const text = readlinkSync(path);
+      if (isAbsolute(text)) continue;
+      const current = resolve(from, sub, text);
+      const inside = current === from || current.startsWith(from + sep); // スキルと一緒に移る
+      if (inside || resolve(to, sub, text) === current) continue;
+      const type = statSync(path, { throwIfNoEntry: false })?.isDirectory() ? 'dir' : 'file';
+      found.push({ rel, text: relative(join(to, sub), current), type });
+    }
+  };
+  walk('');
+  return found;
+}
+
+/**
+ * 旧配置のスキルを、内容を変えずに .agents 側へ移す。links は linksToRewrite() の結果。
+ * @returns {boolean} 必要なリンクを作れない環境では、何も変えずに false
+ */
+function moveSkill(target, name, links) {
+  const from = join(target, skillLink(name));
+  const to = join(target, skillDir(name));
+  // 途中で失敗して元のリンクを失わないよう、すべて作れることを確かめてから置き換える
+  const work = mkdtempSync(join(dirname(from), `.${name}-`));
+  try {
+    try {
+      links.forEach(({ text, type }, i) => symlinkSync(text, join(work, String(i)), type));
+    } catch {
+      return false;
+    }
+    links.forEach(({ rel }, i) => {
+      rmSync(join(from, rel), { recursive: true });
+      renameSync(join(work, String(i)), join(from, rel));
+    });
+    mkdirSync(dirname(to), { recursive: true });
+    renameSync(from, to);
+    return true;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -796,6 +878,7 @@ async function main() {
   const skipped = [];   // 内容が異なるため skip したファイル
   const skillNotes = []; // スキルの移行とリンクの報告
   const warnings = [];
+  const pending = new Map(); // dry-run で書き込む予定だった内容(配置先のパス → 内容)
 
   // 2. 旧配置のスキルを .agents 側へ移す。編集済みでも内容を変えずに移し、
   //    差分の扱いは次のコピー処理(通常の diff と skip)に任せる
@@ -804,11 +887,21 @@ async function main() {
   }));
   for (const skill of skills) {
     if (skill.before !== 'legacy') continue;
+    const links = linksToRewrite(opts.target, skill.name);
+    if (!opts.dryRun && !moveSkill(opts.target, skill.name, links)) {
+      // 両方に実体がある場合と同じ扱いにし、.claude 側を残したまま .agents 側に kit の内容を置く
+      skill.before = 'conflict';
+      warnings.push(
+        `${skill.link} には、移すと参照先が変わるリンクがあり、この環境ではリンクを作り直せないため移行しません: ` +
+        links.map(l => l.rel).join(', ')
+      );
+      continue;
+    }
     planned.push(`move    ${skill.link} → ${skill.dir}`);
     skillNotes.push(`${skill.link} を ${skill.dir} へ移行`);
-    if (!opts.dryRun) {
-      mkdirSync(dirname(join(opts.target, skill.dir)), { recursive: true });
-      renameSync(join(opts.target, skill.link), join(opts.target, skill.dir));
+    for (const { rel, text } of links) {
+      planned.push(`relink  ${skill.link}/${rel} → ${text}`);
+      skillNotes.push(`${skill.dir}/${rel} のリンクを、移行前と同じ場所を指すように書き換え`);
     }
   }
   /** 配置先がスキルの実体側なら、同じファイルの .claude 側のパス。スキル以外は null */
@@ -856,7 +949,9 @@ async function main() {
     if (!existsSync(current)) {
       planned.push(`create  ${destRel}`);
       created.push(destRel);
-      if (!opts.dryRun) {
+      if (opts.dryRun) {
+        pending.set(dest, content);
+      } else {
         mkdirSync(dirname(dest), { recursive: true });
         writeFileSync(dest, content);
         if (destRel.endsWith('.sh')) applyExecBit(src, dest);
@@ -870,7 +965,9 @@ async function main() {
     if (opts.force) {
       planned.push(`overwrite ${destRel}`);
       overwritten.push(destRel);
-      if (!opts.dryRun) {
+      if (opts.dryRun) {
+        pending.set(dest, content);
+      } else {
         writeFileSync(dest, content);
         if (destRel.endsWith('.sh')) applyExecBit(src, dest);
       }
@@ -884,12 +981,12 @@ async function main() {
 
   // 4. .claude 側をリンクにする。コピー処理で状態が変わるため調べ直す
   for (const skill of skills) {
-    let after = opts.dryRun ? skill.before : skillState(opts.target, skill.name);
+    let after = skillState(opts.target, skill.name, pending);
     // 更新前に同じ内容だったコピーとの食い違いは、kit が .agents 側を更新して生じたもの。
     // 利用者の編集は含まれないので、警告せずに追随させる
     if (skill.before === 'copy' && after === 'conflict') after = 'stale';
     if (opts.dryRun) {
-      if (['absent', 'legacy', 'copy'].includes(after)) planned.push(`link    ${skill.link} → ${skill.dir}`);
+      if (['absent', 'legacy', 'copy', 'stale'].includes(after)) planned.push(`link    ${skill.link} → ${skill.dir}`);
     } else if (['absent', 'copy', 'stale'].includes(after)) {
       const note = linkSkill(opts.target, skill.name, after);
       if (note) skillNotes.push(note);
