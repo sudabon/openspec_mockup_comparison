@@ -71,6 +71,19 @@ kit が配置したファイルとリンク、および config.yaml の kit の�
 - **WHEN** `.claude/skills/` と `.agents/skills/` の両方に、内容の異なる同名のスキルがあるリポジトリで、`--force` なしの update を実行する
 - **THEN** どちらのファイルも変更されず、内容が異なることが警告される
 
+#### Scenario: スキルの外を指す相対リンクがある
+- **WHEN** `.claude/skills/e2e-conventions/SKILL.md` が `../custom.md` への相対リンクになっている旧配置のリポジトリで、`--force` なしの update を実行する
+- **THEN** 移行後の `SKILL.md` も `.claude/skills/custom.md` を指し、その内容は変わらない
+- **AND** `.agents/skills/custom.md` は作られない
+
+#### Scenario: 書き換えるリンクを作れない環境
+- **WHEN** 上のリポジトリで、シンボリックリンクの作成が拒否される環境の update を実行する
+- **THEN** `.claude/skills/e2e-conventions/` は変更されず、移行しなかった理由が警告される
+
+#### Scenario: dry-run で --force の結果を確認する
+- **WHEN** 両方に内容の異なる `SKILL.md` だけがあるリポジトリで `update --dry-run --force` を実行する
+- **THEN** 上書きで食い違いが解消するため、リンクの作成予定が表示され、内容が異なるという警告は表示されない
+
 #### Scenario: dry-run で移行を確認する
 - **WHEN** 旧配置のリポジトリで `update --dry-run` を実行する
 - **THEN** 移行の予定が表示され、ファイルは変更されない

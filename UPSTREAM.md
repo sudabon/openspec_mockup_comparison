@@ -18,7 +18,7 @@
 
 | 上流のパス | 本 kit での扱い |
 |-----------|----------------|
-| `install.mjs` | 本 kit 用に改変(スキーマ名・記録ファイル・マーカー・モックルート判別・移行処理・2 つのスキルの配置) |
+| `install.mjs` | 本 kit 用に改変(スキーマ名・記録ファイル・マーカー・モックルート判別・移行処理・2 つのスキルの配置・スキル内の相対リンクの維持・dry-run の予告の修正) |
 | `payload/.agents/skills/e2e-conventions/SKILL.md` | 上流と同一に保つ |
 | `payload/scripts/e2e-report.mjs` | 上流と同一に保つ |
 | `payload/scripts/check-test-plan.sh` | change の選択は上流と同一に保ち、mockup-compare.md と `@VC-NNN` の検証を追記 |
