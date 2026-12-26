@@ -507,6 +507,112 @@ else
   skip "openspec CLI が無いため移行後の instructions 検証を省略"
 fi
 
+# OpenSpec 2.x の init --scope project は skillsScope: を最後のキーの直後、つまり旧形式のマーカーの中に書く
+keys="/tmp/mkit-legacy-keys"
+rm -rf "$keys"; mkdir -p "$keys/openspec/specs"; git -C "$keys" init -q
+# assert_config <expected-file> <label>  config.yaml の全文が期待と一致すること
+assert_config() {
+  local d
+  if d="$(diff "$1" "$keys/openspec/config.yaml")"; then ok "$2"; else ng "$2"; printf '%s\n' "$d" | sed 's/^/    | /'; fi
+}
+KIT_BLOCK='  # --- openspec-e2e-mockup-kit ---
+  E2Eテスト: Playwright。実装規約は .agents/skills/e2e-conventions/SKILL.md に従う。
+  テストには必ず @<change-id> と @TP-NNN タグを付ける。
+  モック比較: モックルートは mockup/。比較テストは tests/e2e/support/mockup-compare.ts の compareWithMockup で書き、@<change-id> と @VC-NNN タグを付ける。
+  モック比較の差分超過は .agents/skills/mockup-compare-review/SKILL.md の手順でレビューする(閾値やテストは変更しない)。
+  # --- /openspec-e2e-mockup-kit ---'
+E2E_KIT_BLOCK='  # --- openspec-e2e-kit ---
+  E2Eテスト: Playwright。実装規約は .agents/skills/e2e-conventions/SKILL.md に従う。
+  テストには必ず @<change-id> と @TP-NNN タグを付ける。
+  # --- /openspec-e2e-kit ---'
+cat > "$keys/openspec/config.yaml" <<'EOF'
+schema: spec-driven-e2e
+
+# --- openspec-e2e-kit ---
+context: |
+  E2Eテスト: Playwright。実装規約は .claude/skills/e2e-conventions/SKILL.md に従う。
+  テストには必ず @<change-id> と @TP-NNN タグを付ける。
+  Language: Japanese
+skillsScope: project
+rules:
+  proposal:
+    - |
+      1行目
+
+      3行目
+
+# --- /openspec-e2e-kit ---
+# 末尾のコメント
+EOF
+cat > "$keys/expected.yaml" <<EOF
+schema: $SCHEMA
+
+context: |
+  Language: Japanese
+$KIT_BLOCK
+skillsScope: project
+rules:
+  proposal:
+    - |
+      1行目
+
+      3行目
+
+# 末尾のコメント
+EOF
+node "$KIT_ROOT/install.mjs" update --target "$keys" >/dev/null 2>&1
+assert_config "$keys/expected.yaml" "旧形式のマーカー内にある独立した設定(skillsScope / rules)を context の外に保持する"
+keys_out="$(node "$KIT_ROOT/install.mjs" update --target "$keys" 2>&1)"
+assert_contains "変更はありません" "$keys_out" "独立した設定を外へ出した後の update は変更なし"
+
+# 以前の移行が、独立した設定を context: | の直後に押し込んで壊した config。
+# e2e kit 0.2.0〜0.3.0 が壊したものと、本 kit 0.1.0〜0.2.0 が壊したものの両方を直す
+cat > "$keys/expected.yaml" <<EOF
+schema: $SCHEMA
+
+context: |
+  Language: Japanese
+$KIT_BLOCK
+  他ツールが追記した行
+skillsScope: project
+
+# 末尾のコメント
+EOF
+# broken_case <label> <schema> <マーカーブロック>
+broken_case() {
+  printf 'schema: %s\n\ncontext: |\n  Language: Japanese\nskillsScope: project\n%s\n  他ツールが追記した行\n\n# 末尾のコメント\n' "$2" "$3" > "$keys/openspec/config.yaml"
+  keys_out="$(node "$KIT_ROOT/install.mjs" update --target "$keys" 2>&1)"
+  assert_config "$keys/expected.yaml" "$1 が壊した config.yaml を update で直す"
+  assert_contains "context に入り込んでいた設定を外へ移動" "$keys_out" "$1 が壊した config.yaml を直したことを報告する"
+  keys_out="$(node "$KIT_ROOT/install.mjs" update --target "$keys" 2>&1)"
+  assert_contains "変更はありません" "$keys_out" "$1 が壊した config.yaml を直した後の update は変更なし"
+}
+broken_case "e2e kit 0.3.0" spec-driven-e2e "$E2E_KIT_BLOCK"
+broken_case "本 kit 0.2.0" "$SCHEMA" "$KIT_BLOCK"
+
+if ! command -v openspec >/dev/null 2>&1; then
+  skip "openspec CLI が無いため OpenSpec が書いた skillsScope との共存の検証を省略"
+elif ! openspec init --help 2>&1 | grep -q -- '--scope'; then
+  skip "openspec CLI に --scope が無い(2.1 より前)ため OpenSpec が書いた skillsScope との共存の検証を省略"
+else
+  cat > "$keys/openspec/config.yaml" <<'EOF'
+schema: spec-driven-e2e
+
+# --- openspec-e2e-kit ---
+context: |
+  E2Eテスト: Playwright。実装規約は .claude/skills/e2e-conventions/SKILL.md に従う。
+  テストには必ず @<change-id> と @TP-NNN タグを付ける。
+# --- /openspec-e2e-kit ---
+EOF
+  (cd "$keys" && openspec init --tools claude --scope project --force --no-animation . >/dev/null 2>&1)
+  assert_grep "skillsScope: project" "$keys/openspec/config.yaml" "(前提) openspec init --scope project が skillsScope を書く"
+  node "$KIT_ROOT/install.mjs" update --target "$keys" >/dev/null 2>&1
+  (cd "$keys" && openspec new change keys-check >/dev/null 2>&1)
+  assert_grep "schema: $SCHEMA" "$keys/openspec/changes/keys-check/.openspec.yaml" "skillsScope があっても、移行後の change が $SCHEMA で作られる"
+  keys_out="$(cd "$keys" && openspec instructions mockup-compare --change keys-check 2>&1)"
+  assert_contains "@VC-NNN" "$keys_out" "skillsScope があっても、kit の context が届く"
+fi
+
 # ------------------------------------------------------------------ (m)
 step "(m) openspec init より前に --language 付きで導入する"
 preinit="/tmp/mkit-preinit-sandbox"

@@ -9,8 +9,8 @@
 |------|----|
 | リポジトリ | https://github.com/sudabon/openspec_e2e_test |
 | ブランチ | main |
-| コミット | `477f6da3f08e8a287c32ede33a0f4c5a69b9ff59` |
-| 上流バージョン | openspec-e2e-kit v0.3.0 |
+| コミット | `bfcaa05d660a966348f68d6b14d31b1f05ccbba3` |
+| 上流バージョン | openspec-e2e-kit v0.3.1 |
 | 取り込み日 | 2026-12-26 |
 | 基準とする本家 OpenSpec | 2.4.2(ビルトインスキーマ `spec-driven` の記述を取り込んだバージョン) |
 
